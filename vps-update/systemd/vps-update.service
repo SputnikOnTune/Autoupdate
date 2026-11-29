@@ -1,0 +1,12 @@
+[Unit]
+Description=Regular system update (security patches) for this VPS
+Documentation=file:///home/user/Autoupdate/vps-update/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vps-update
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h

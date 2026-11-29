@@ -1,0 +1,13 @@
+[Unit]
+Description=Run vps-update regularly (daily, 03:30 local time)
+
+[Timer]
+# Daily at 03:30. Change to e.g. "Sun *-*-* 03:30:00" for a weekly run.
+OnCalendar=*-*-* 03:30:00
+# Spread runs out by up to 30 min, useful when many servers share a schedule.
+RandomizedDelaySec=30min
+# Run missed jobs (e.g. VPS was off at 03:30) on the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

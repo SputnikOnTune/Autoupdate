@@ -40,7 +40,10 @@ journalctl -u vps-update.service         # same output via systemd
 `/etc/vps-update/vps-update.conf`:
 
 - `MODE="security"` — `security` (recommended) or `full`.
-- `AUTO_REBOOT="no"` — set to `yes` to reboot automatically when required.
+- `AUTO_REBOOT="yes"` — reboot automatically when an update requires it
+  (default in the example config). Set to `no` to only log that a reboot is needed.
+  Existing installs keep their current config; edit `/etc/vps-update/vps-update.conf`
+  to change it.
 - `REBOOT_DELAY_MIN=5` — minutes between scheduling and performing the reboot.
 - `AUTOREMOVE="yes"` — remove unused packages afterwards.
 
@@ -81,9 +84,11 @@ but less visibility and no unified toolbox.
 Works, but no `Persistent=true` catch-up after downtime and no
 `systemctl list-timers` overview.
 
-**Reboots:** kernel and glibc patches only take effect after a reboot. Either
-allow `AUTO_REBOOT="yes"` (ideally in a quiet time window, e.g. with a weekly
-timer) or check `/var/run/reboot-required` regularly.
+**Reboots:** kernel and glibc patches only take effect after a reboot. With
+`AUTO_REBOOT="yes"` the script reboots only when `/var/run/reboot-required` is
+present, `REBOOT_DELAY_MIN` minutes after the run. The daily run at 03:30 keeps
+the downtime in a quiet window. Reboots are scheduled with `shutdown -r`, so
+`sudo shutdown -c` cancels a pending one.
 
 ## Notes
 

@@ -7,7 +7,7 @@ MODE="security"
 
 # Reboot automatically when an update requires it (new kernel, libc, ...).
 # "no" = the run only logs that a reboot is needed.
-AUTO_REBOOT="no"
+AUTO_REBOOT="yes"
 
 # Minutes to wait between scheduling the reboot and the reboot itself.
 REBOOT_DELAY_MIN=5

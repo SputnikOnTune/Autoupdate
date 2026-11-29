@@ -1,0 +1,34 @@
+# Traefik static configuration.
+# The ACME email is injected via TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_EMAIL
+# in docker-compose.yml, so this file contains no personal data.
+
+api:
+  dashboard: false
+
+log:
+  level: INFO
+
+accessLog: {}
+
+entryPoints:
+  websecure:
+    address: ":443"
+    http:
+      tls:
+        certResolver: letsencrypt
+
+providers:
+  docker:
+    endpoint: "unix:///var/run/docker.sock"
+    exposedByDefault: false
+    network: usenet-proxy
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      storage: /letsencrypt/acme.json
+      # DNS-01 challenge: works without any inbound port open.
+      # Provider is Cloudflare; change `provider` and the token env var
+      # in docker-compose.yml for other DNS hosts (see the lego docs).
+      dnsChallenge:
+        provider: cloudflare

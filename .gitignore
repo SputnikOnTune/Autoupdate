@@ -1,0 +1,8 @@
+# Secrets and local settings
+.env
+
+# Runtime state (app databases, generated VPN keys and client configs, ACME certs)
+config/
+
+# Downloaded and media data, if DATA_DIR is ever placed inside the repo
+/data/

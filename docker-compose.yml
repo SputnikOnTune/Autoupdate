@@ -1,0 +1,180 @@
+name: usenet-stack
+
+# Usenet "arr" stack: Prowlarr, Sonarr, Radarr, SABnzbd, Jellyfin
+# behind Traefik (subdomain routing + Let's Encrypt), reachable only
+# through a WireGuard VPN.
+#
+# Nothing is published to the host except the WireGuard UDP port.
+# Web UIs are reachable only from VPN peers, via the proxy network.
+
+x-common-env: &common-env
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  TZ: ${TZ:-Etc/UTC}
+
+x-restart: &restart
+  restart: unless-stopped
+
+networks:
+  proxy:
+    name: usenet-proxy
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+services:
+  # ---------------------------------------------------------------------------
+  # VPN gateway: the only published port. Peers reach 172.30.0.0/24 through it.
+  # ---------------------------------------------------------------------------
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: usenet-wireguard
+    <<: *restart
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    environment:
+      <<: *common-env
+      SERVERURL: ${WG_SERVERURL:?set WG_SERVERURL in .env (public hostname or IP)}
+      SERVERPORT: "51820"
+      PEERS: ${WG_PEERS:-laptop,phone}
+      PEERDNS: ${WG_PEERDNS:-1.1.1.1}
+      INTERNAL_SUBNET: 10.13.13.0
+      # Split tunnel by default: only the stack's subnet goes through the VPN.
+      # Set to 0.0.0.0/0 for a full tunnel.
+      ALLOWEDIPS: ${WG_ALLOWEDIPS:-172.30.0.0/24}
+    volumes:
+      - ./config/wireguard:/config
+      - /lib/modules:/lib/modules:ro
+    ports:
+      - "51820:51820/udp"
+    networks:
+      proxy:
+        ipv4_address: 172.30.0.2
+
+  # ---------------------------------------------------------------------------
+  # Reverse proxy: TLS via Let's Encrypt DNS-01 (no inbound port 80/443 needed).
+  # ---------------------------------------------------------------------------
+  traefik:
+    image: traefik:v3.3
+    container_name: usenet-traefik
+    <<: *restart
+    environment:
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:?set CF_DNS_API_TOKEN in .env}
+      TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    networks:
+      proxy:
+        ipv4_address: 172.30.0.10
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./config/traefik/letsencrypt:/letsencrypt
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    # No `ports:` on purpose. Traefik is reached only through the VPN.
+
+  # ---------------------------------------------------------------------------
+  # Indexer manager. Feeds indexers into Sonarr and Radarr.
+  # ---------------------------------------------------------------------------
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: usenet-prowlarr
+    <<: *restart
+    environment: *common-env
+    volumes:
+      - ./config/prowlarr:/config
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.prowlarr.rule: Host(`prowlarr.${DOMAIN:?set DOMAIN in .env}`)
+      traefik.http.routers.prowlarr.entrypoints: websecure
+      traefik.http.routers.prowlarr.tls.certresolver: letsencrypt
+      traefik.http.services.prowlarr.loadbalancer.server.port: "9696"
+
+  # ---------------------------------------------------------------------------
+  # TV automation.
+  # ---------------------------------------------------------------------------
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: usenet-sonarr
+    <<: *restart
+    environment: *common-env
+    volumes:
+      - ./config/sonarr:/config
+      - ${DATA_DIR:?set DATA_DIR in .env}:/data
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.sonarr.rule: Host(`sonarr.${DOMAIN}`)
+      traefik.http.routers.sonarr.entrypoints: websecure
+      traefik.http.routers.sonarr.tls.certresolver: letsencrypt
+      traefik.http.services.sonarr.loadbalancer.server.port: "8989"
+
+  # ---------------------------------------------------------------------------
+  # Movie automation.
+  # ---------------------------------------------------------------------------
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: usenet-radarr
+    <<: *restart
+    environment: *common-env
+    volumes:
+      - ./config/radarr:/config
+      - ${DATA_DIR}:/data
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.radarr.rule: Host(`radarr.${DOMAIN}`)
+      traefik.http.routers.radarr.entrypoints: websecure
+      traefik.http.routers.radarr.tls.certresolver: letsencrypt
+      traefik.http.services.radarr.loadbalancer.server.port: "7878"
+
+  # ---------------------------------------------------------------------------
+  # Usenet downloader.
+  # ---------------------------------------------------------------------------
+  sabnzbd:
+    image: lscr.io/linuxserver/sabnzbd:latest
+    container_name: usenet-sabnzbd
+    <<: *restart
+    environment: *common-env
+    volumes:
+      - ./config/sabnzbd:/config
+      - ${DATA_DIR}:/data
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.sabnzbd.rule: Host(`sabnzbd.${DOMAIN}`)
+      traefik.http.routers.sabnzbd.entrypoints: websecure
+      traefik.http.routers.sabnzbd.tls.certresolver: letsencrypt
+      traefik.http.services.sabnzbd.loadbalancer.server.port: "8080"
+
+  # ---------------------------------------------------------------------------
+  # Media server. Read-only access to the media library.
+  # ---------------------------------------------------------------------------
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: usenet-jellyfin
+    <<: *restart
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - ./config/jellyfin:/config
+      - ./config/jellyfin/cache:/cache
+      - ${DATA_DIR}/media:/data/media:ro
+    # Uncomment for hardware transcoding on Intel/AMD:
+    # devices:
+    #   - /dev/dri:/dev/dri
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.jellyfin.rule: Host(`jellyfin.${DOMAIN}`)
+      traefik.http.routers.jellyfin.entrypoints: websecure
+      traefik.http.routers.jellyfin.tls.certresolver: letsencrypt
+      traefik.http.services.jellyfin.loadbalancer.server.port: "8096"
